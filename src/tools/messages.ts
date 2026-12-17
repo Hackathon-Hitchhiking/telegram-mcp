@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { messageWriteFields, textFormattingFields } from "../message-options.js";
 import type { RichPreview } from "../rich-messages.js";
-import type { TelegramService } from "../telegram-client.js";
+import type { ChatMessage, TelegramService } from "../telegram-client.js";
 import {
   checkMessageLength,
   DESTRUCTIVE,
@@ -22,6 +22,17 @@ import {
 function formatRich(preview?: RichPreview): string {
   if (!preview) return "";
   return `\n  Native Rich Message (${preview.tableCount} tables${preview.partial ? ", partial" : ""}${preview.truncated ? ", preview truncated" : ""}): ${messageText(preview.text)}`;
+}
+
+function formatChatMessage(m: ChatMessage): string {
+  const lines = [
+    `[#${m.id}] [${m.date}] ${oneLine(m.sender)}: ${messageText(m.text)}${formatMedia(m.media)}${formatReactions(m.reactions)}${formatRich(m.richMessage)}`,
+  ];
+  for (const link of m.links ?? []) {
+    lines.push(`  Link [${link.offset}]: ${oneLine(link.text)} → ${link.url}`);
+  }
+  if (m.linksTruncated) lines.push("  [links truncated]");
+  return lines.join("\n");
 }
 
 /** Curated text for a bot callback answer (messages.GetBotCallbackAnswer).
@@ -112,12 +123,7 @@ export function registerMessageTools(server: McpServer, telegram: TelegramServic
 
       try {
         const messages = await telegram.getMessages(chatId, limit, offsetId, minDate, maxDate);
-        const text = messages
-          .map(
-            (m) =>
-              `[#${m.id}] [${m.date}] ${oneLine(m.sender)}: ${messageText(m.text)}${formatMedia(m.media)}${formatReactions(m.reactions)}${formatRich(m.richMessage)}`,
-          )
-          .join("\n\n");
+        const text = messages.map(formatChatMessage).join("\n\n");
         return ok(text || "No messages");
       } catch (e) {
         return fail(e);
@@ -144,12 +150,7 @@ export function registerMessageTools(server: McpServer, telegram: TelegramServic
 
       try {
         const messages = await telegram.searchMessages(chatId, query, limit, minDate, maxDate);
-        const text = messages
-          .map(
-            (m) =>
-              `[#${m.id}] [${m.date}] ${oneLine(m.sender)}: ${messageText(m.text)}${formatMedia(m.media)}${formatReactions(m.reactions)}${formatRich(m.richMessage)}`,
-          )
-          .join("\n\n");
+        const text = messages.map(formatChatMessage).join("\n\n");
         return ok(text || "No messages found");
       } catch (e) {
         return fail(e);

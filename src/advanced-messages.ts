@@ -1,5 +1,6 @@
 import bigInt from "big-integer";
 import { Api } from "telegram/tl/index.js";
+import { createLinkExtractor, type MessageLinks } from "./message-options.js";
 import { peerToCompact, summarizeQuickReplyMessage } from "./telegram-helpers.js";
 import { sanitize } from "./tools/shared.js";
 
@@ -30,11 +31,12 @@ export const SENT_MEDIA_FILTERS = ["photo", "video", "photoVideo", "document", "
 export type SentMediaFilter = (typeof SENT_MEDIA_FILTERS)[number];
 
 type MessageContainer = Api.messages.TypeMessages;
-type MessageSummary = NonNullable<ReturnType<typeof summarizeQuickReplyMessage>> & {
-  peer?: ReturnType<typeof peerToCompact>;
-  textTruncated?: boolean;
-  richMessage?: { present: true; partial: boolean };
-};
+type MessageSummary = NonNullable<ReturnType<typeof summarizeQuickReplyMessage>> &
+  MessageLinks & {
+    peer?: ReturnType<typeof peerToCompact>;
+    textTruncated?: boolean;
+    richMessage?: { present: true; partial: boolean };
+  };
 
 /** A bounded, labelled projection. Chat/user vectors and access hashes are never returned. */
 export interface AdvancedMessagePage {
@@ -80,6 +82,7 @@ function countOf(result: unknown): number | undefined {
 }
 
 function summarize(messages: Api.TypeMessage[], result: unknown, coverage: string): AdvancedMessagePage {
+  const extractLinks = createLinkExtractor();
   let budget = MAX_TEXT_CHARACTERS;
   let textTruncated = false;
   const summaries: MessageSummary[] = [];
@@ -98,6 +101,7 @@ function summarize(messages: Api.TypeMessage[], result: unknown, coverage: strin
     summaries.push({
       ...rest,
       text,
+      ...(message instanceof Api.Message ? extractLinks(sourceText, message.entities, text.length) : {}),
       peer: peerToCompact(base.peerId),
       ...(truncated ? { textTruncated: true } : {}),
       ...(webpage

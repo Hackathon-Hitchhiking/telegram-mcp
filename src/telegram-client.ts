@@ -23,7 +23,9 @@ import {
 } from "./advanced-messages.js";
 import { secureSessionDir } from "./lock.js";
 import {
+  createLinkExtractor,
   formattingEntities,
+  type MessageLinks,
   type MessageWriteOptions,
   type TextFormattingOptions,
   validateWriteOptions,
@@ -372,6 +374,16 @@ function ensureSessionDir(filePath: string): void {
 
 /** Media descriptor in message lists; `title`/`text` are Instant View page content, not the author's text. */
 export type MessageMediaInfo = { type: string; fileName?: string; size?: number } & InstantViewSummary;
+
+export type ChatMessage = MessageLinks & {
+  id: number;
+  text: string;
+  sender: string;
+  date: string;
+  media?: MessageMediaInfo;
+  reactions?: { emoji: string; count: number; me: boolean }[];
+  richMessage?: import("./rich-messages.js").RichPreview;
+};
 
 /** Position in a forum topic list for messages.GetForumTopics. */
 type ForumTopicsCursor = { offsetDate: number; offsetId: number; offsetTopic: number };
@@ -2283,23 +2295,33 @@ export class TelegramService {
     }
   }
 
+  private async summarizeChatMessages(messages: Api.Message[], minDate?: number): Promise<ChatMessage[]> {
+    let filtered = messages;
+    if (minDate) {
+      filtered = filtered.filter((m) => (m.date ?? 0) >= minDate);
+    }
+    const extractLinks = createLinkExtractor();
+    return Promise.all(
+      filtered.map(async (m) => ({
+        id: m.id,
+        text: m.message ?? "",
+        ...extractLinks(m.message ?? "", m.entities),
+        sender: await this.resolveSenderName(m.senderId),
+        date: new Date((m.date ?? 0) * 1000).toISOString(),
+        media: this.extractMediaInfo(m.media),
+        reactions: this.extractReactions(m.reactions),
+        richMessage: richPreview(m),
+      })),
+    );
+  }
+
   async getMessages(
     chatId: string,
     limit = 10,
     offsetId?: number,
     minDate?: number,
     maxDate?: number,
-  ): Promise<
-    Array<{
-      id: number;
-      text: string;
-      sender: string;
-      date: string;
-      media?: MessageMediaInfo;
-      reactions?: { emoji: string; count: number; me: boolean }[];
-      richMessage?: import("./rich-messages.js").RichPreview;
-    }>
-  > {
+  ): Promise<ChatMessage[]> {
     if (!this.client || !this.connected) throw new Error(NOT_CONNECTED_ERROR);
     const resolved = await this.resolvePeer(chatId);
     const opts: Record<string, unknown> = {
@@ -2308,22 +2330,7 @@ export class TelegramService {
       ...(maxDate ? { offsetDate: maxDate } : {}),
     };
     const messages = await this.client.getMessages(resolved, opts);
-    let filtered = messages;
-    if (minDate) {
-      filtered = filtered.filter((m) => (m.date ?? 0) >= minDate);
-    }
-    const results = await Promise.all(
-      filtered.map(async (m) => ({
-        id: m.id,
-        text: m.message ?? "",
-        sender: await this.resolveSenderName(m.senderId),
-        date: new Date((m.date ?? 0) * 1000).toISOString(),
-        media: this.extractMediaInfo(m.media),
-        reactions: this.extractReactions(m.reactions),
-        richMessage: richPreview(m),
-      })),
-    );
-    return results;
+    return this.summarizeChatMessages(messages, minDate);
   }
 
   async searchChats(
@@ -2499,17 +2506,7 @@ export class TelegramService {
     limit = 20,
     minDate?: number,
     maxDate?: number,
-  ): Promise<
-    Array<{
-      id: number;
-      text: string;
-      sender: string;
-      date: string;
-      media?: MessageMediaInfo;
-      reactions?: { emoji: string; count: number; me: boolean }[];
-      richMessage?: import("./rich-messages.js").RichPreview;
-    }>
-  > {
+  ): Promise<ChatMessage[]> {
     if (!this.client || !this.connected) throw new Error(NOT_CONNECTED_ERROR);
     const resolved = await this.resolvePeer(chatId);
     const messages = await this.client.getMessages(resolved, {
@@ -2517,22 +2514,7 @@ export class TelegramService {
       limit,
       ...(maxDate ? { offsetDate: maxDate } : {}),
     });
-    let filtered = messages;
-    if (minDate) {
-      filtered = filtered.filter((m) => (m.date ?? 0) >= minDate);
-    }
-    const results = await Promise.all(
-      filtered.map(async (m) => ({
-        id: m.id,
-        text: m.message ?? "",
-        sender: await this.resolveSenderName(m.senderId),
-        date: new Date((m.date ?? 0) * 1000).toISOString(),
-        media: this.extractMediaInfo(m.media),
-        reactions: this.extractReactions(m.reactions),
-        richMessage: richPreview(m),
-      })),
-    );
-    return results;
+    return this.summarizeChatMessages(messages, minDate);
   }
 
   // ─── Search ────────────────────────────────────────────────────────────────

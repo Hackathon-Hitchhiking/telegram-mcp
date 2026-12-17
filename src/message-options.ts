@@ -81,6 +81,48 @@ function boundary(text: string, offset: number): boolean {
   );
 }
 
+export interface MessageLinks {
+  links?: { type: "text_url"; offset: number; length: number; text: string; url: string }[];
+  linksTruncated?: boolean;
+}
+
+/** One budget per result page. Never shorten a target or displace authored text with link metadata. */
+export function createLinkExtractor() {
+  let remaining = 20_000;
+  return (text: string, entities?: Api.TypeMessageEntity[], visibleLength = text.length): MessageLinks => {
+    const links: NonNullable<MessageLinks["links"]> = [];
+    let truncated = false;
+    for (const entity of entities ?? []) {
+      if (!(entity instanceof Api.MessageEntityTextUrl)) continue;
+      const { offset, length, url } = entity;
+      const end = offset + length;
+      if (
+        !Number.isSafeInteger(offset) ||
+        offset < 0 ||
+        !Number.isSafeInteger(length) ||
+        length <= 0 ||
+        end > visibleLength ||
+        !boundary(text, offset) ||
+        !boundary(text, end) ||
+        !url ||
+        /[\r\n\u2028\u2029]/.test(url)
+      )
+        continue;
+      const label = text.slice(offset, end);
+      if (label === url) continue;
+      const link = { type: "text_url" as const, offset, length, text: label, url };
+      const size = JSON.stringify(link).length + 1;
+      if (size > remaining) {
+        truncated = true;
+        continue;
+      }
+      remaining -= size;
+      links.push(link);
+    }
+    return { ...(links.length ? { links } : {}), ...(truncated ? { linksTruncated: true } : {}) };
+  };
+}
+
 export function formattingEntities(
   text: string,
   entities?: FormattingEntity[],
